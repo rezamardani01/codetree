@@ -86,6 +86,8 @@ codetree -e py -e js -i "*.min.js"      # only these extensions, ignore a patter
 codetree --json report.json             # write reports (use - for stdout)
 codetree --csv report.csv --md report.md
 codetree --html report.html             # standalone interactive HTML report
+codetree --watch                        # live dashboard: re-renders when the project changes
+codetree --watch 5                      # same, checking every 5 seconds
 ```
 
 | Option | Description |
@@ -93,6 +95,7 @@ codetree --html report.html             # standalone interactive HTML report
 | `--cli` | Print to the terminal instead of opening the GUI |
 | `--json / --csv / --md FILE` | Export a report (implies `--cli`) |
 | `--html FILE` | Export a **standalone interactive HTML report** — summary cards, language donut, searchable collapsible tree. Single file, zero dependencies, opens in any browser, great for sharing or CI artifacts (implies `--cli`) |
+| `--watch [SEC]` | **Live terminal dashboard** — keeps re-scanning and re-renders only when the project actually changes (default every 2s). Line counts move as you code; `Ctrl+C` to stop (implies `--cli`) |
 | `-i, --ignore PATTERN` | Glob to ignore, repeatable |
 | `-e, --ext EXT` | Only count these extensions, repeatable |
 | `--hidden` | Include hidden files and folders |
