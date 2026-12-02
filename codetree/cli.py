@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+import time
 
 from . import __version__
 from .core import (DirNode, ScanOptions, ScanResult, format_size, scan, sorted_languages,
@@ -82,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--csv", metavar="FILE", help="write a CSV report ('-' for stdout); implies --cli")
     p.add_argument("--md", metavar="FILE", help="write a Markdown report ('-' for stdout); implies --cli")
     p.add_argument("--html", metavar="FILE", help="write a standalone interactive HTML report ('-' for stdout); implies --cli")
+    p.add_argument("--watch", nargs="?", const=2.0, default=None, type=float, metavar="SEC",
+                   help="live terminal dashboard: re-render whenever the project changes "
+                        "(optional interval in seconds, default 2); implies --cli")
     p.add_argument("-i", "--ignore", action="append", default=[], metavar="PATTERN",
                    help="glob pattern to ignore (repeatable), e.g. -i '*.min.js' -i tests")
     p.add_argument("-e", "--ext", action="append", default=[], metavar="EXT",
@@ -107,6 +111,38 @@ def _emit(target: str, text: str) -> None:
         print(f"Saved {target}", file=sys.stderr)
 
 
+def _result_signature(result: ScanResult) -> tuple:
+    """Cheap fingerprint of a scan, so ``--watch`` only re-renders on real change."""
+    r = result.root
+    return (
+        (r.file_count, r.total, r.code, r.comment, r.blank, r.size,
+         result.skipped_binary, result.skipped_large, len(result.errors)),
+        tuple((f.path, f.total, f.size) for f in sorted(result.files, key=lambda f: f.path)),
+    )
+
+
+def _render(result: ScanResult, args, color: bool, interval: float) -> None:
+    sys.stdout.write("\033[2J\033[H")  # clear screen, home cursor
+    _print_report(result, args, _Style(color))
+    stamp = time.strftime("%H:%M:%S")
+    footer = f"watching every {interval:g}s · updated {stamp} · Ctrl+C to exit"
+    print(_Style(color)(f"\n{footer}", "90"))
+    sys.stdout.flush()
+
+
+def _watch_loop(result: ScanResult, path: str, options: ScanOptions, args, color: bool) -> None:
+    """Re-scan periodically and re-render the report only when something changed."""
+    interval = max(0.5, float(args.watch))
+    _render(result, args, color, interval)
+    while True:
+        time.sleep(interval)
+        fresh = scan(path, options)
+        if _result_signature(fresh) == _result_signature(result):
+            continue
+        result = fresh
+        _render(result, args, color, interval)
+
+
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -116,6 +152,8 @@ def main(argv=None) -> int:
         parser.error("--top must be >= 0")
     if args.max_size < 0:
         parser.error("--max-size must be >= 0")
+    if args.watch is not None and args.watch < 0.5:
+        parser.error("--watch interval must be >= 0.5 seconds")
     path = os.path.abspath(args.path)
     if not os.path.isdir(path):
         print(f"codetree: '{args.path}' is not a directory.", file=sys.stderr)
@@ -131,7 +169,7 @@ def main(argv=None) -> int:
     )
 
     exports = [(args.json, to_json), (args.csv, to_csv), (args.md, to_markdown), (args.html, to_html)]
-    wants_cli = args.cli or any(t for t, _ in exports)
+    wants_cli = args.cli or args.watch is not None or any(t for t, _ in exports)
 
     if not wants_cli:
         try:
@@ -160,6 +198,12 @@ def main(argv=None) -> int:
         color = not args.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
         if color and os.name == "nt":
             os.system("")  # enable ANSI escapes on Windows consoles
+        if args.watch is not None:
+            try:
+                _watch_loop(result, path, options, args, color)
+            except KeyboardInterrupt:
+                pass  # Ctrl+C is the normal way out of watch mode
+            return 0
         _print_report(result, args, _Style(color))
     return 0
 

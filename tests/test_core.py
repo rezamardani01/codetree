@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 
-from codetree.cli import main
+from codetree.cli import _result_signature, build_parser, main
 from codetree.core import ScanOptions, classify_lines, detect_language, format_size, scan, to_csv, to_json
 from codetree.report import to_html
 
@@ -159,6 +159,39 @@ class CliTests(unittest.TestCase):
         self.assertEqual(main(["--html", out, self.root]), 0)
         with open(out, encoding="utf-8") as fh:
             self.assertIn("<!doctype html", fh.read().lower())
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        write(self.root, "a.py", "x = 1\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_watch_flag_parsing(self):
+        p = build_parser()
+        self.assertIsNone(p.parse_args([]).watch)
+        self.assertEqual(p.parse_args(["--watch"]).watch, 2.0)
+        self.assertEqual(p.parse_args(["--watch", "5"]).watch, 5.0)
+
+    def test_watch_interval_validated(self):
+        with self.assertRaises(SystemExit) as cm:
+            main(["--watch", "0.1", self.root])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_signature_stable_when_unchanged(self):
+        sig1 = _result_signature(scan(self.root))
+        sig2 = _result_signature(scan(self.root))
+        self.assertEqual(sig1, sig2)
+
+    def test_signature_detects_edits_and_new_files(self):
+        sig_before = _result_signature(scan(self.root))
+        write(self.root, "a.py", "x = 2\n# new comment\n")
+        self.assertNotEqual(sig_before, _result_signature(scan(self.root)))
+        write(self.root, "new.js", "let a;\n")
+        self.assertNotEqual(sig_before, _result_signature(scan(self.root)))
 
 
 if __name__ == "__main__":
