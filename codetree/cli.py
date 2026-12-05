@@ -1,6 +1,8 @@
 """Command line entry point. Opens the GUI by default; ``--cli`` prints to the terminal."""
 
 import argparse
+from contextlib import redirect_stdout
+import math
 import os
 import sys
 import time
@@ -113,16 +115,15 @@ def _emit(target: str, text: str) -> None:
 
 def _result_signature(result: ScanResult) -> tuple:
     """Cheap fingerprint of a scan, so ``--watch`` only re-renders on real change."""
-    r = result.root
-    return (
-        (r.file_count, r.total, r.code, r.comment, r.blank, r.size,
-         result.skipped_binary, result.skipped_large, len(result.errors)),
-        tuple((f.path, f.total, f.size) for f in sorted(result.files, key=lambda f: f.path)),
-    )
+    # scan() returns fresh FileStat objects in deterministic traversal order.
+    # Their dataclass equality includes the per-file code/comment/blank counts.
+    return (result.files, result.folder_count, result.skipped_binary,
+            result.skipped_large, result.errors)
 
 
 def _render(result: ScanResult, args, color: bool, interval: float) -> None:
-    sys.stdout.write("\033[2J\033[H")  # clear screen, home cursor
+    if sys.stdout.isatty():
+        sys.stdout.write("\033[2J\033[H")  # clear screen, home cursor
     _print_report(result, args, _Style(color))
     stamp = time.strftime("%H:%M:%S")
     footer = f"watching every {interval:g}s · updated {stamp} · Ctrl+C to exit"
@@ -132,15 +133,17 @@ def _render(result: ScanResult, args, color: bool, interval: float) -> None:
 
 def _watch_loop(result: ScanResult, path: str, options: ScanOptions, args, color: bool) -> None:
     """Re-scan periodically and re-render the report only when something changed."""
-    interval = max(0.5, float(args.watch))
+    interval = args.watch
+    previous = _result_signature(result)
     _render(result, args, color, interval)
     while True:
         time.sleep(interval)
         fresh = scan(path, options)
-        if _result_signature(fresh) == _result_signature(result):
+        current = _result_signature(fresh)
+        if current == previous:
             continue
-        result = fresh
-        _render(result, args, color, interval)
+        previous = current
+        _render(fresh, args, color, interval)
 
 
 def main(argv=None) -> int:
@@ -152,8 +155,8 @@ def main(argv=None) -> int:
         parser.error("--top must be >= 0")
     if args.max_size < 0:
         parser.error("--max-size must be >= 0")
-    if args.watch is not None and args.watch < 0.5:
-        parser.error("--watch interval must be >= 0.5 seconds")
+    if args.watch is not None and (not math.isfinite(args.watch) or args.watch < 0.5):
+        parser.error("--watch interval must be finite and >= 0.5 seconds")
     path = os.path.abspath(args.path)
     if not os.path.isdir(path):
         print(f"codetree: '{args.path}' is not a directory.", file=sys.stderr)
@@ -194,13 +197,15 @@ def main(argv=None) -> int:
     for target, fn in exports:
         if target:
             _emit(target, fn(result))
-    if not stdout_taken:
-        color = not args.no_color and sys.stdout.isatty() and "NO_COLOR" not in os.environ
-        if color and os.name == "nt":
+    if args.watch is not None or not stdout_taken:
+        stream = sys.stderr if stdout_taken else sys.stdout
+        color = not args.no_color and stream.isatty() and "NO_COLOR" not in os.environ
+        if stream.isatty() and os.name == "nt" and (color or args.watch is not None):
             os.system("")  # enable ANSI escapes on Windows consoles
         if args.watch is not None:
             try:
-                _watch_loop(result, path, options, args, color)
+                with redirect_stdout(stream):
+                    _watch_loop(result, path, options, args, color)
             except KeyboardInterrupt:
                 pass  # Ctrl+C is the normal way out of watch mode
             return 0

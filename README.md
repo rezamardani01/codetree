@@ -90,6 +90,9 @@ codetree --watch                        # live dashboard: re-renders when the pr
 codetree --watch 5                      # same, checking every 5 seconds
 ```
 
+In watch mode, export flags write the initial snapshot once. If an export goes
+to stdout (`-`), the live dashboard goes to stderr.
+
 | Option | Description |
 |---|---|
 | `--cli` | Print to the terminal instead of opening the GUI |
